@@ -21,6 +21,7 @@ import type {
 // Constants & Types
 // ---------------------------------------------------------------------------
 
+const PLUGIN_ID = 'nuclear-plugin-personalized-dashboard';
 const PLUGIN_PROVIDER_ID = 'personalized-dashboard';
 const PLAYLIST_PROVIDER_ID = 'personalized-dashboard-playlists';
 const VIEW_ID = 'for-you';
@@ -3293,10 +3294,11 @@ const syncHomeDashboardDom = () => {
   }
 
   let root = existingRoot;
-  if (!root || root.parentElement !== viewport) {
-    existingRoot?.remove();
+  if (!root) {
     root = document.createElement('div');
     root.id = ROOT_ID;
+  }
+  if (root.parentElement !== viewport || viewport.firstChild !== root) {
     viewport.insertBefore(root, viewport.firstChild);
   }
 
@@ -3364,7 +3366,12 @@ const ensureDomObserver = () => {
     }
     const viewport = findDashboardViewport();
     const root = document.getElementById(ROOT_ID);
-    if (viewport && (!root || root.parentElement !== viewport)) {
+    if (
+      viewport &&
+      (!root ||
+        root.parentElement !== viewport ||
+        viewport.firstChild !== root)
+    ) {
       scheduleDomSync();
     }
   });
@@ -4085,9 +4092,7 @@ const ActionsWidgetInner: React.FC<{ api: NuclearPluginAPI }> = ({ api }) => {
         <button
           type="button"
           onClick={() =>
-            void api.Navigation.navigate(
-              `/plugin/${PLUGIN_PROVIDER_ID}/${VIEW_ID}`,
-            )
+            void api.Navigation.navigate(`/plugin/${PLUGIN_ID}/${VIEW_ID}`)
           }
           style={{
             padding: '8px 12px',
