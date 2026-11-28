@@ -1,0 +1,15 @@
+{
+  "name": "nuclear-plugin-personalized-dashboard",
+  "version": "1.0.0",
+  "description": "Personalized music dashboard built from your playlists, favorites, and listening activity — recommendations, artist shelves, similar artists, mixes, and Forgotten Gem",
+  "author": "ivan-petrovich1",
+  "license": "AGPL-3.0-only",
+  "main": "index.tsx",
+  "type": "module",
+  "nuclear": {
+    "displayName": "Personalized Dashboard",
+    "category": "dashboard",
+    "categories": ["dashboard", "discovery"],
+    "permissions": ["network"]
+  }
+}

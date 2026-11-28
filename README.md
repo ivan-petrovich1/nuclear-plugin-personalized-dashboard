@@ -1,0 +1,45 @@
+# Personalized Dashboard
+
+A taste-driven personalized home dashboard and **For You** discovery experience for [Nuclear](https://github.com/nukeop/nuclear) — **no login, OAuth, or API keys required**.
+
+## Features
+
+- **Home Dashboard + Dedicated "For You" Sidebar View:** Renders your personalized feed directly on Nuclear's Home **Dashboard** (replacing generic charts or sitting right above them, configurable in Settings) and also adds a dedicated **For You** sidebar tab.
+- **Native Dashboard & Playlist Providers:** Registers a `DashboardProvider` (`topTracks`, `topArtists`, `topAlbums`, `newReleases`, `editorialPlaylists`) and `PlaylistProvider` so your personalized tracks, artists, albums, and mixes integrate with Nuclear's native Dashboard widgets too.
+- **Listening Persona & Streak Banner:** Time-of-day greeting, listening persona (*Fresh Ears*, *Early Bird*, *Afternoon Cruiser*, *Night Owl*, *Midnight Dreamer*), total minutes listened, and daily streak counter.
+- **Recommended for You:** 16 tracks interleaved round-robin across your top seed artists while filtering out tracks you have already overplayed, with **Play Mix**, **Queue All**, and per-track **Add to Queue**.
+- **"Because You Listen to…" Artist Shelves:** Up to 3 artist radio shelves seeded from your top artists with one-click **Play Radio**.
+- **Similar Artists:** Related artists ranked by overlap across your seed artists; click to search or play their top tracks directly.
+- **Albums & Releases:** Recent albums and releases from your seed artists, sorted newest first — click any album to queue and play it.
+- **Mixes for You:** Curated mixes matched to your taste with **Play** and **Save to Playlists**.
+- **Quick Discovery Tools:**
+  - **Forgotten Gem:** Digs through your favorites and playlists to pick a track you haven't played (or played the least) and starts it immediately.
+  - **Shuffle Favorites:** One-click shuffle play across your favorited tracks.
+  - **Endless Radio:** Optional mode that automatically queues 5 similar tracks when reaching the end of the queue.
+- **Jump Back In, Your Playlists & Top Artists:** Quick-access grid of your most-played tracks, recent playlists, and top artist pills.
+
+## How Recommendations Are Built
+
+The plugin builds a local taste profile inside Nuclear from:
+1. Optional **Custom Seed Artists** configured in Settings (or entered in the cold-start box).
+2. Local listening stats tracked while playing music in Nuclear.
+3. Your favorited artists, tracks, and albums (`api.Favorites`).
+4. Your playlists (`api.Playlists`), capped per artist per playlist so one large playlist does not crowd out your other tastes.
+5. Your active queue (`api.Queue`) if no other seeds are available yet.
+
+## Settings
+
+Configure under **Settings → Plugins → Personalized Dashboard**:
+
+- **Home Display Mode:**
+  - *Replace Home Dashboard* (default) — shows the full Personalized Dashboard on Home.
+  - *Show above built-in Dashboard widgets* — keeps other dashboard provider rows below your personalized feed.
+  - *Native Dashboard widgets + For You sidebar tab only* — leaves Home untouched and provides the **For You** sidebar tab plus native provider rows.
+- **Custom Seed Artists:** Comma-separated artist names (e.g. `Daft Punk, Radiohead, Nujabes`) to boost or bootstrap recommendations immediately.
+- **Endless Radio:** Automatically append 5 similar tracks when playback reaches the end of the queue.
+- **Show Quick Actions:** Show or hide the Forgotten Gem, Shuffle Favorites, Endless Radio, and Refresh buttons in the greeting banner.
+- **Overview & Actions Widget:** Inspect your current seed artists, listening stats, refresh recommendations, jump to **For You**, or reset local stats.
+
+## Permissions & Privacy
+
+- `network`: Uses Nuclear's `api.Http.fetch` exclusively to query public music metadata from `https://api.deezer.com` and `https://itunes.apple.com` (fallback for indie/niche artists). Listening stats and cached feeds stay strictly inside Nuclear's plugin settings storage — nothing is ever sent to analytics or tracking servers.
