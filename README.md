@@ -7,11 +7,11 @@ A taste-driven personalized home dashboard and **For You** discovery experience 
 - **Home Dashboard Integration (or Optional "For You" Tab):** Renders your personalized feed directly inside Nuclear's Home **Dashboard** by default (no duplicate sidebar tab), with an option in Settings to sit above built-in charts or use a separate **For You** sidebar tab instead.
 - **Native Dashboard & Playlist Providers:** Registers a `DashboardProvider` (`topTracks`, `topArtists`, `topAlbums`, `newReleases`, `editorialPlaylists`) and `PlaylistProvider` so your personalized tracks, artists, albums, and mixes integrate with Nuclear's native Dashboard widgets too.
 - **Listening Persona & Streak Banner:** Time-of-day greeting, listening persona (*Fresh Ears*, *Early Bird*, *Afternoon Cruiser*, *Night Owl*, *Midnight Dreamer*), total minutes listened, and daily streak counter.
-- **Recommended for You:** 16 tracks interleaved round-robin across your top seed artists while filtering out tracks you have already overplayed, with **Play Mix**, **Queue All**, and per-track **Add to Queue**.
+- **Recommended for You:** 16 tracks prioritizing unheard discovery songs across your top seeds and top tracks from discovered similar artists, capped at 2 per artist for variety, with seed/track rotation on **Refresh**, plus **Play Mix**, **Queue All**, and per-track **Add to Queue**.
 - **"Because You Listen to…" Artist Shelves:** Up to 3 artist radio shelves seeded from your top artists with one-click **Play Radio**.
-- **Similar Artists:** Related artists ranked by overlap across your seed artists; click to search or play their top tracks directly.
-- **Albums & Releases:** Recent albums and releases from your seed artists, sorted newest first — click any album to queue and play it.
-- **Mixes for You:** Curated mixes matched to your taste with **Play** and **Save to Playlists**.
+- **Similar Artists:** Disambiguates exact Deezer artist matches by fan/album count, promotes multi-seed overlaps (`Matches A & B`), and round-robin balances artists across your seeds; click to search or play their top tracks directly.
+- **Albums & Releases:** Newest releases balanced across your seed artists (up to 3 per seed) — click any album to queue and play it.
+- **Mixes for You:** Title-deduplicated curated mixes balanced across your seeds with **Play** and **Save to Playlists**.
 - **Quick Discovery Tools:**
   - **Forgotten Gem:** Digs through your favorites and playlists to pick a track you haven't played (or played the least) and starts it immediately.
   - **Shuffle Favorites:** One-click shuffle play across your favorited tracks.
