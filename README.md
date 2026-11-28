@@ -35,6 +35,9 @@ Configure under **Settings → Plugins → Personalized Dashboard**:
   - *Replace Home Dashboard* (default) — shows the full Personalized Dashboard on Home.
   - *Show above built-in Dashboard widgets* — keeps other dashboard provider rows below your personalized feed.
   - *Native Dashboard widgets + For You sidebar tab only* — leaves Home untouched and provides the **For You** sidebar tab plus native provider rows.
+- **Shelf Layout:**
+  - *Responsive Grid + Show all* (default) — fits shelves cleanly to the window width (no horizontal scrolling) and expands extra items vertically with **Show all / Show less**.
+  - *Single-row Carousel with Left/Right arrows* — single-row shelf with `<` and `>` stepping buttons and hidden scrollbars.
 - **Custom Seed Artists:** Comma-separated artist names (e.g. `Daft Punk, Radiohead, Nujabes`) to boost or bootstrap recommendations immediately.
 - **Endless Radio:** Automatically append 5 similar tracks when playback reaches the end of the queue.
 - **Show Quick Actions:** Show or hide the Forgotten Gem, Shuffle Favorites, Endless Radio, and Refresh buttons in the greeting banner.

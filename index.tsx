@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type {
   AlbumRef,
   ArtistRef,
@@ -41,6 +41,7 @@ const MAX_TRACKS_PER_ARTIST_PER_PLAYLIST = 12;
 
 const SETTING_IDS = {
   HOME_DISPLAY_MODE: 'homeDisplayMode',
+  SHELF_LAYOUT: 'shelfLayout',
   CUSTOM_SEED_ARTISTS: 'customSeedArtists',
   ENDLESS_RADIO: 'endlessRadioEnabled',
   SHOW_QUICK_ACTIONS: 'showQuickActions',
@@ -50,9 +51,11 @@ const SETTING_IDS = {
 } as const;
 
 type HomeDisplayMode = 'replace' | 'above' | 'sidebar-only';
+type ShelfLayoutMode = 'grid' | 'carousel';
 
 type PluginConfig = {
   homeDisplayMode: HomeDisplayMode;
+  shelfLayout: ShelfLayoutMode;
   customSeedArtists: string;
   endlessRadioEnabled: boolean;
   showQuickActions: boolean;
@@ -60,6 +63,7 @@ type PluginConfig = {
 
 const DEFAULT_CONFIG: PluginConfig = {
   homeDisplayMode: 'replace',
+  shelfLayout: 'grid',
   customSeedArtists: '',
   endlessRadioEnabled: false,
   showQuickActions: true,
@@ -250,6 +254,8 @@ type IconName =
   | 'bookmark'
   | 'music'
   | 'arrowRight'
+  | 'chevronLeft'
+  | 'chevronRight'
   | 'layers'
   | 'loader';
 
@@ -413,6 +419,8 @@ const ICON_SPECS: Record<IconName, SvgPrimitive[]> = {
       attrs: { d: 'M2 17a1 1 0 0 0 .58.91l8.6 3.91a2 2 0 0 0 1.65 0l8.58-3.9A1 1 0 0 0 22 17' },
     },
   ],
+  chevronLeft: [{ tag: 'path', attrs: { d: 'm15 18-6-6 6-6' } }],
+  chevronRight: [{ tag: 'path', attrs: { d: 'm9 18 6-6-6-6' } }],
   loader: [{ tag: 'path', attrs: { d: 'M21 12a9 9 0 1 1-6.219-8.56' } }],
 };
 
@@ -871,6 +879,7 @@ const runtime: RuntimeState = {
 
 type RuntimeListener = () => void;
 const runtimeListeners = new Set<RuntimeListener>();
+const expandedShelves = new Set<string>();
 
 let unsubscribers: Array<() => void> = [];
 let statsTickTimer: ReturnType<typeof setInterval> | null = null;
@@ -879,8 +888,31 @@ let statsDirty = false;
 let feedRefreshTimer: ReturnType<typeof setTimeout> | null = null;
 let toastTimer: ReturnType<typeof setTimeout> | null = null;
 let mountObserver: MutationObserver | null = null;
+let homeResizeObserver: ResizeObserver | null = null;
+let homeObservedRoot: HTMLElement | null = null;
+let homeContainerWidth = 0;
 let mountRafId: number | null = null;
 let inFlightFeedRefresh: Promise<void> | null = null;
+
+const computeGridCols = (
+  width: number,
+  minCardWidth: number,
+  gap = 10,
+): number => {
+  if (!Number.isFinite(width) || width <= 0) {
+    return 5;
+  }
+  return Math.max(2, Math.floor((width + gap) / (minCardWidth + gap)));
+};
+
+const toggleShelfExpanded = (key: string) => {
+  if (expandedShelves.has(key)) {
+    expandedShelves.delete(key);
+  } else {
+    expandedShelves.add(key);
+  }
+  notifyUi();
+};
 
 let lastStartedTrackKey = '';
 let lastStartedAtMs = 0;
@@ -2347,16 +2379,61 @@ const ensureStyles = () => {
       background: var(--background, rgba(255, 255, 255, 0.12));
       opacity: 1;
     }
+    .npd-card-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+      gap: 10px;
+      width: 100%;
+    }
+    .npd-card-grid-wide {
+      grid-template-columns: repeat(auto-fill, minmax(164px, 1fr));
+    }
+    .npd-card-grid .npd-card {
+      width: auto;
+      min-width: 0;
+    }
     .npd-row {
       display: flex;
       gap: 10px;
       overflow-x: auto;
-      padding-bottom: 6px;
-      scrollbar-width: thin;
-      scrollbar-color: var(--border, rgba(255, 255, 255, 0.2)) transparent;
+      scroll-behavior: smooth;
+      padding-bottom: 2px;
+      scrollbar-width: none;
+      -ms-overflow-style: none;
+    }
+    .npd-row::-webkit-scrollbar {
+      display: none;
+    }
+    .npd-arrow-group {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .npd-arrow-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 999px;
+      border: 1px solid var(--border, rgba(255, 255, 255, 0.14));
+      background: var(--background, rgba(0, 0, 0, 0.25));
+      color: inherit;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background 0.12s ease, opacity 0.12s ease, transform 0.12s ease;
+    }
+    .npd-arrow-btn:hover:not(:disabled) {
+      background: var(--muted, rgba(255, 255, 255, 0.12));
+    }
+    .npd-arrow-btn:active:not(:disabled) {
+      transform: scale(0.94);
+    }
+    .npd-arrow-btn:disabled {
+      opacity: 0.35;
+      cursor: default;
     }
     .npd-card {
-      width: 148px;
+      width: 150px;
       flex-shrink: 0;
       border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
       border-radius: 12px;
@@ -2369,6 +2446,9 @@ const ensureStyles = () => {
       color: inherit;
       cursor: pointer;
       transition: background 0.15s ease, transform 0.12s ease;
+    }
+    .npd-card-wide {
+      width: 164px;
     }
     .npd-card:hover {
       background: var(--muted, rgba(255, 255, 255, 0.08));
@@ -2658,11 +2738,133 @@ const makeImgBox = (
   return box;
 };
 
+let activeCarouselSyncs: Array<() => void> = [];
+
+type DomShelfOptions<T> = {
+  shelfKey: string;
+  titleText: string;
+  avatarUrl?: string;
+  items: T[];
+  wide?: boolean;
+  layoutMode: ShelfLayoutMode;
+  containerWidth: number;
+  headerExtras?: HTMLElement[];
+  renderCard: (item: T) => HTMLElement;
+};
+
+const renderDomShelf = <T,>(options: DomShelfOptions<T>): HTMLElement => {
+  const sec = el('section', 'npd-section');
+  const head = el('div', 'npd-section-head');
+  const left = el('div', 'npd-section-title-wrap');
+
+  if (options.avatarUrl) {
+    const avatar = document.createElement('img');
+    avatar.src = options.avatarUrl;
+    avatar.alt = '';
+    avatar.className = 'npd-avatar-sm';
+    left.appendChild(avatar);
+  }
+  left.appendChild(el('h3', 'npd-section-title', options.titleText));
+  head.appendChild(left);
+
+  const rightControls = el('div', 'npd-actions-row');
+  if (options.headerExtras) {
+    for (const extra of options.headerExtras) {
+      rightControls.appendChild(extra);
+    }
+  }
+
+  if (options.layoutMode === 'carousel') {
+    const row = el('div', 'npd-row');
+    row.dataset.npdRow = options.shelfKey;
+    for (const item of options.items) {
+      row.appendChild(options.renderCard(item));
+    }
+
+    const arrowGroup = el('div', 'npd-arrow-group');
+    const leftBtn = el('button', 'npd-arrow-btn');
+    leftBtn.type = 'button';
+    leftBtn.title = 'Previous';
+    leftBtn.setAttribute('aria-label', `Scroll ${options.titleText} left`);
+    leftBtn.appendChild(createSvgIcon('chevronLeft', 15));
+
+    const rightBtn = el('button', 'npd-arrow-btn');
+    rightBtn.type = 'button';
+    rightBtn.title = 'Next';
+    rightBtn.setAttribute('aria-label', `Scroll ${options.titleText} right`);
+    rightBtn.appendChild(createSvgIcon('chevronRight', 15));
+
+    const updateArrows = () => {
+      leftBtn.disabled = row.scrollLeft <= 2;
+      rightBtn.disabled = row.scrollLeft + row.clientWidth >= row.scrollWidth - 2;
+    };
+
+    leftBtn.addEventListener('click', () => {
+      const step = Math.max(240, Math.floor(row.clientWidth * 0.8));
+      row.scrollBy({ left: -step, behavior: 'smooth' });
+    });
+    rightBtn.addEventListener('click', () => {
+      const step = Math.max(240, Math.floor(row.clientWidth * 0.8));
+      row.scrollBy({ left: step, behavior: 'smooth' });
+    });
+    row.addEventListener('scroll', updateArrows, { passive: true });
+    activeCarouselSyncs.push(updateArrows);
+
+    arrowGroup.appendChild(leftBtn);
+    arrowGroup.appendChild(rightBtn);
+    rightControls.appendChild(arrowGroup);
+
+    if (rightControls.childElementCount > 0) {
+      head.appendChild(rightControls);
+    }
+    sec.appendChild(head);
+    sec.appendChild(row);
+    return sec;
+  }
+
+  const minCardWidth = options.wide ? 164 : 150;
+  const rowLimit = computeGridCols(options.containerWidth, minCardWidth);
+  const isExpanded = expandedShelves.has(options.shelfKey);
+  const canExpand = options.items.length > rowLimit;
+  const visibleItems =
+    canExpand && !isExpanded ? options.items.slice(0, rowLimit) : options.items;
+
+  if (canExpand) {
+    const toggleBtn = el(
+      'button',
+      'npd-link-btn',
+      isExpanded ? 'Show less' : `Show all (${options.items.length})`,
+    );
+    toggleBtn.type = 'button';
+    toggleBtn.addEventListener('click', () =>
+      toggleShelfExpanded(options.shelfKey),
+    );
+    rightControls.appendChild(toggleBtn);
+  }
+
+  if (rightControls.childElementCount > 0) {
+    head.appendChild(rightControls);
+  }
+  sec.appendChild(head);
+
+  const grid = el(
+    'div',
+    options.wide ? 'npd-card-grid npd-card-grid-wide' : 'npd-card-grid',
+  );
+  for (const item of visibleItems) {
+    grid.appendChild(options.renderCard(item));
+  }
+  sec.appendChild(grid);
+  return sec;
+};
+
 const buildDashboardDom = (
   api: NuclearPluginAPI,
   snap: DashboardSnapshot,
   isHomeDashboard: boolean,
+  containerWidth = 0,
 ): HTMLDivElement => {
+  activeCarouselSyncs = [];
   const container = el('div', 'npd-container');
 
   // 1. Greeting + Persona Banner
@@ -2938,21 +3140,6 @@ const buildDashboardDom = (
   // 5. "Because You Listen to <Artist>" Shelves
   if (snap.feed) {
     for (const shelf of snap.feed.artistShelves) {
-      const sec = el('section', 'npd-section');
-      const head = el('div', 'npd-section-head');
-      const left = el('div', 'npd-section-title-wrap');
-      if (shelf.seedImageUrl) {
-        const avatar = document.createElement('img');
-        avatar.src = shelf.seedImageUrl;
-        avatar.alt = '';
-        avatar.className = 'npd-avatar-sm';
-        left.appendChild(avatar);
-      }
-      left.appendChild(
-        el('h3', 'npd-section-title', `Because You Listen to ${shelf.seedArtist}`),
-      );
-      head.appendChild(left);
-
       const radioBtn = el('button', 'npd-pill');
       radioBtn.type = 'button';
       radioBtn.appendChild(createSvgIcon('play', 11, { filled: true }));
@@ -2961,192 +3148,207 @@ const buildDashboardDom = (
         'click',
         () => void playTrackList(api, shelf.tracks, `${shelf.seedArtist} Radio`),
       );
-      head.appendChild(radioBtn);
-      sec.appendChild(head);
 
-      const row = el('div', 'npd-row');
-      row.dataset.npdRow = `shelf-${shelf.seedArtist}`;
-      for (const track of shelf.tracks) {
-        const card = el('button', 'npd-card');
-        card.type = 'button';
-        const coverUrl =
-          pickThumb(track.artwork) ?? pickThumb(track.album?.artwork);
-        const box = makeImgBox(coverUrl, 'npd-card-img', 'music', 26);
-        const badge = el('div', 'npd-play-badge');
-        badge.appendChild(createSvgIcon('play', 12, { filled: true }));
-        box.appendChild(badge);
-        card.appendChild(box);
-        card.appendChild(el('div', 'npd-title-sm', track.title));
-        card.appendChild(
-          el(
-            'div',
-            'npd-sub-sm',
-            track.artists?.map((a) => a.name).join(', ') || '',
-          ),
-        );
-        card.addEventListener('click', () => void playTrackNow(api, track));
-        row.appendChild(card);
-      }
-      sec.appendChild(row);
-      container.appendChild(sec);
+      container.appendChild(
+        renderDomShelf({
+          shelfKey: `shelf:${shelf.seedArtist}`,
+          titleText: `Because You Listen to ${shelf.seedArtist}`,
+          avatarUrl: shelf.seedImageUrl,
+          items: shelf.tracks,
+          layoutMode: snap.config.shelfLayout,
+          containerWidth,
+          headerExtras: [radioBtn],
+          renderCard: (track) => {
+            const card = el('button', 'npd-card');
+            card.type = 'button';
+            const coverUrl =
+              pickThumb(track.artwork) ?? pickThumb(track.album?.artwork);
+            const box = makeImgBox(coverUrl, 'npd-card-img', 'music', 26);
+            const badge = el('div', 'npd-play-badge');
+            badge.appendChild(createSvgIcon('play', 12, { filled: true }));
+            box.appendChild(badge);
+            card.appendChild(box);
+            card.appendChild(el('div', 'npd-title-sm', track.title));
+            card.appendChild(
+              el(
+                'div',
+                'npd-sub-sm',
+                track.artists?.map((a) => a.name).join(', ') || '',
+              ),
+            );
+            card.addEventListener('click', () => void playTrackNow(api, track));
+            return card;
+          },
+        }),
+      );
     }
   }
 
   // 6. Similar Artists
   if (snap.feed && snap.feed.similarArtists.length > 0) {
-    const sec = el('section', 'npd-section');
-    sec.appendChild(el('h3', 'npd-section-title', 'Similar Artists'));
-    const row = el('div', 'npd-row');
-    row.dataset.npdRow = 'similar-artists';
+    container.appendChild(
+      renderDomShelf({
+        shelfKey: 'similar-artists',
+        titleText: 'Similar Artists',
+        items: snap.feed.similarArtists,
+        layoutMode: snap.config.shelfLayout,
+        containerWidth,
+        renderCard: (artist) => {
+          const card = el('div', 'npd-card npd-card-static');
+          const imgWrap = el('div');
+          imgWrap.style.position = 'relative';
+          imgWrap.style.width = '100%';
+          imgWrap.style.aspectRatio = '1 / 1';
 
-    for (const artist of snap.feed.similarArtists) {
-      const card = el('div', 'npd-card npd-card-static');
-      const imgWrap = el('div');
-      imgWrap.style.position = 'relative';
-      imgWrap.style.width = '100%';
-      imgWrap.style.aspectRatio = '1 / 1';
+          const navBtn = el('button', 'npd-card-img npd-card-img-round');
+          navBtn.type = 'button';
+          navBtn.style.border = 'none';
+          navBtn.style.padding = '0';
+          navBtn.style.cursor = 'pointer';
+          navBtn.setAttribute('aria-label', `Search ${artist.name}`);
+          if (artist.imageUrl) {
+            const img = document.createElement('img');
+            img.src = artist.imageUrl;
+            img.alt = artist.name;
+            img.loading = 'lazy';
+            navBtn.appendChild(img);
+          } else {
+            const placeholder = el('div');
+            placeholder.style.opacity = '0.42';
+            placeholder.appendChild(createSvgIcon('user', 28));
+            navBtn.appendChild(placeholder);
+          }
+          navBtn.addEventListener(
+            'click',
+            () =>
+              void api.Navigation.navigate(
+                `/search?q=${encodeURIComponent(artist.name)}`,
+              ),
+          );
+          imgWrap.appendChild(navBtn);
 
-      const navBtn = el('button', 'npd-card-img npd-card-img-round');
-      navBtn.type = 'button';
-      navBtn.style.border = 'none';
-      navBtn.style.padding = '0';
-      navBtn.style.cursor = 'pointer';
-      navBtn.setAttribute('aria-label', `Search ${artist.name}`);
-      if (artist.imageUrl) {
-        const img = document.createElement('img');
-        img.src = artist.imageUrl;
-        img.alt = artist.name;
-        img.loading = 'lazy';
-        navBtn.appendChild(img);
-      } else {
-        const placeholder = el('div');
-        placeholder.style.opacity = '0.42';
-        placeholder.appendChild(createSvgIcon('user', 28));
-        navBtn.appendChild(placeholder);
-      }
-      navBtn.addEventListener(
-        'click',
-        () =>
-          void api.Navigation.navigate(
-            `/search?q=${encodeURIComponent(artist.name)}`,
-          ),
-      );
-      imgWrap.appendChild(navBtn);
+          const isPlayingThis = snap.playingArtistId === artist.id;
+          const playBtn = el('button', 'npd-artist-play-btn');
+          playBtn.type = 'button';
+          playBtn.disabled = isPlayingThis;
+          playBtn.setAttribute('aria-label', `Play ${artist.name}`);
+          playBtn.appendChild(
+            isPlayingThis
+              ? createSvgIcon('loader', 13, { className: 'npd-spin' })
+              : createSvgIcon('play', 13, { filled: true }),
+          );
+          playBtn.addEventListener('click', (e) => {
+            e.stopPropagation();
+            void playSimilarArtistMix(api, artist);
+          });
+          imgWrap.appendChild(playBtn);
+          card.appendChild(imgWrap);
 
-      const isPlayingThis = snap.playingArtistId === artist.id;
-      const playBtn = el('button', 'npd-artist-play-btn');
-      playBtn.type = 'button';
-      playBtn.disabled = isPlayingThis;
-      playBtn.setAttribute('aria-label', `Play ${artist.name}`);
-      playBtn.appendChild(
-        isPlayingThis
-          ? createSvgIcon('loader', 13, { className: 'npd-spin' })
-          : createSvgIcon('play', 13, { filled: true }),
-      );
-      playBtn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        void playSimilarArtistMix(api, artist);
-      });
-      imgWrap.appendChild(playBtn);
-      card.appendChild(imgWrap);
-
-      const labelBtn = el('button');
-      labelBtn.type = 'button';
-      labelBtn.style.background = 'transparent';
-      labelBtn.style.border = 'none';
-      labelBtn.style.padding = '0';
-      labelBtn.style.textAlign = 'left';
-      labelBtn.style.color = 'inherit';
-      labelBtn.style.cursor = 'pointer';
-      labelBtn.appendChild(el('div', 'npd-title-sm', artist.name));
-      labelBtn.appendChild(el('div', 'npd-sub-sm', artist.reason));
-      labelBtn.addEventListener(
-        'click',
-        () =>
-          void api.Navigation.navigate(
-            `/search?q=${encodeURIComponent(artist.name)}`,
-          ),
-      );
-      card.appendChild(labelBtn);
-      row.appendChild(card);
-    }
-    sec.appendChild(row);
-    container.appendChild(sec);
+          const labelBtn = el('button');
+          labelBtn.type = 'button';
+          labelBtn.style.background = 'transparent';
+          labelBtn.style.border = 'none';
+          labelBtn.style.padding = '0';
+          labelBtn.style.textAlign = 'left';
+          labelBtn.style.color = 'inherit';
+          labelBtn.style.cursor = 'pointer';
+          labelBtn.appendChild(el('div', 'npd-title-sm', artist.name));
+          labelBtn.appendChild(el('div', 'npd-sub-sm', artist.reason));
+          labelBtn.addEventListener(
+            'click',
+            () =>
+              void api.Navigation.navigate(
+                `/search?q=${encodeURIComponent(artist.name)}`,
+              ),
+          );
+          card.appendChild(labelBtn);
+          return card;
+        },
+      }),
+    );
   }
 
   // 7. Albums & Releases
   if (snap.feed && snap.feed.albums.length > 0) {
-    const sec = el('section', 'npd-section');
-    sec.appendChild(el('h3', 'npd-section-title', 'Albums & Releases'));
-    const row = el('div', 'npd-row');
-    row.dataset.npdRow = 'albums';
-
-    for (const album of snap.feed.albums) {
-      const card = el('button', 'npd-card');
-      card.type = 'button';
-      const box = makeImgBox(album.coverUrl, 'npd-card-img', 'disc', 28);
-      const releaseYear = album.releaseDate?.slice(0, 4);
-      if (releaseYear) {
-        box.appendChild(el('span', 'npd-year-badge', releaseYear));
-      }
-      card.appendChild(box);
-      card.appendChild(el('div', 'npd-title-sm', album.title));
-      card.appendChild(el('div', 'npd-sub-sm', album.artistName));
-      card.addEventListener(
-        'click',
-        () => void playRecommendedAlbum(api, album),
-      );
-      row.appendChild(card);
-    }
-    sec.appendChild(row);
-    container.appendChild(sec);
+    container.appendChild(
+      renderDomShelf({
+        shelfKey: 'albums',
+        titleText: 'Albums & Releases',
+        items: snap.feed.albums,
+        layoutMode: snap.config.shelfLayout,
+        containerWidth,
+        renderCard: (album) => {
+          const card = el('button', 'npd-card');
+          card.type = 'button';
+          const box = makeImgBox(album.coverUrl, 'npd-card-img', 'disc', 28);
+          const releaseYear = album.releaseDate?.slice(0, 4);
+          if (releaseYear) {
+            box.appendChild(el('span', 'npd-year-badge', releaseYear));
+          }
+          card.appendChild(box);
+          card.appendChild(el('div', 'npd-title-sm', album.title));
+          card.appendChild(el('div', 'npd-sub-sm', album.artistName));
+          card.addEventListener(
+            'click',
+            () => void playRecommendedAlbum(api, album),
+          );
+          return card;
+        },
+      }),
+    );
   }
 
   // 8. Mixes for You
   if (snap.feed && snap.feed.mixes.length > 0) {
-    const sec = el('section', 'npd-section');
-    sec.appendChild(el('h3', 'npd-section-title', 'Mixes for You'));
-    const row = el('div', 'npd-row');
-    row.dataset.npdRow = 'mixes';
+    container.appendChild(
+      renderDomShelf({
+        shelfKey: 'mixes',
+        titleText: 'Mixes for You',
+        items: snap.feed.mixes,
+        wide: true,
+        layoutMode: snap.config.shelfLayout,
+        containerWidth,
+        renderCard: (mix) => {
+          const card = el('div', 'npd-card npd-card-wide npd-card-static');
+          card.appendChild(
+            makeImgBox(mix.pictureUrl, 'npd-card-img', 'listMusic', 28),
+          );
+          card.appendChild(el('div', 'npd-title-sm', mix.title));
+          card.appendChild(
+            el(
+              'div',
+              'npd-sub-sm',
+              `${mix.trackCount} tracks • ${mix.seedArtist}`,
+            ),
+          );
 
-    for (const mix of snap.feed.mixes) {
-      const card = el('div', 'npd-card npd-card-static');
-      card.style.width = '160px';
-      card.appendChild(
-        makeImgBox(mix.pictureUrl, 'npd-card-img', 'listMusic', 28),
-      );
-      card.appendChild(el('div', 'npd-title-sm', mix.title));
-      card.appendChild(
-        el('div', 'npd-sub-sm', `${mix.trackCount} tracks • ${mix.seedArtist}`),
-      );
+          const mixActions = el('div', 'npd-mix-actions');
+          const playBtn = el('button', 'npd-mix-play');
+          playBtn.type = 'button';
+          playBtn.appendChild(createSvgIcon('play', 11, { filled: true }));
+          playBtn.appendChild(document.createTextNode('Play'));
+          playBtn.addEventListener(
+            'click',
+            () => void playOrSaveRecommendedMix(api, mix, 'play'),
+          );
 
-      const mixActions = el('div', 'npd-mix-actions');
-      const playBtn = el('button', 'npd-mix-play');
-      playBtn.type = 'button';
-      playBtn.appendChild(createSvgIcon('play', 11, { filled: true }));
-      playBtn.appendChild(document.createTextNode('Play'));
-      playBtn.addEventListener(
-        'click',
-        () => void playOrSaveRecommendedMix(api, mix, 'play'),
-      );
+          const saveBtn = el('button', 'npd-mix-save');
+          saveBtn.type = 'button';
+          saveBtn.title = 'Save to Playlists';
+          saveBtn.setAttribute('aria-label', `Save ${mix.title}`);
+          saveBtn.appendChild(createSvgIcon('bookmark', 12));
+          saveBtn.addEventListener(
+            'click',
+            () => void playOrSaveRecommendedMix(api, mix, 'save'),
+          );
 
-      const saveBtn = el('button', 'npd-mix-save');
-      saveBtn.type = 'button';
-      saveBtn.title = 'Save to Playlists';
-      saveBtn.setAttribute('aria-label', `Save ${mix.title}`);
-      saveBtn.appendChild(createSvgIcon('bookmark', 12));
-      saveBtn.addEventListener(
-        'click',
-        () => void playOrSaveRecommendedMix(api, mix, 'save'),
-      );
-
-      mixActions.appendChild(playBtn);
-      mixActions.appendChild(saveBtn);
-      card.appendChild(mixActions);
-      row.appendChild(card);
-    }
-    sec.appendChild(row);
-    container.appendChild(sec);
+          mixActions.appendChild(playBtn);
+          mixActions.appendChild(saveBtn);
+          card.appendChild(mixActions);
+          return card;
+        },
+      }),
+    );
   }
 
   // 9. Jump Back In
@@ -3192,9 +3394,6 @@ const buildDashboardDom = (
 
   // 10. Your Playlists
   if (snap.playlists.length > 0) {
-    const sec = el('section', 'npd-section');
-    const head = el('div', 'npd-section-head');
-    head.appendChild(el('h3', 'npd-section-title', 'Your Playlists'));
     const seeAllBtn = el('button', 'npd-link-btn');
     seeAllBtn.type = 'button';
     seeAllBtn.appendChild(document.createTextNode('See all'));
@@ -3203,32 +3402,36 @@ const buildDashboardDom = (
       'click',
       () => void api.Navigation.navigate('/playlists'),
     );
-    head.appendChild(seeAllBtn);
-    sec.appendChild(head);
 
-    const row = el('div', 'npd-row');
-    row.dataset.npdRow = 'your-playlists';
-    for (const pl of snap.playlists) {
-      const card = el('button', 'npd-card');
-      card.type = 'button';
-      const thumbUrl = pl.thumbnails?.[0] ?? pickThumb(pl.artwork);
-      card.appendChild(makeImgBox(thumbUrl, 'npd-card-img', 'listMusic', 28));
-      card.appendChild(el('div', 'npd-title-sm', pl.name));
-      card.appendChild(
-        el(
-          'div',
-          'npd-sub-sm',
-          `${pl.itemCount} track${pl.itemCount === 1 ? '' : 's'}`,
-        ),
-      );
-      card.addEventListener(
-        'click',
-        () => void api.Navigation.navigate(`/playlists/${pl.id}`),
-      );
-      row.appendChild(card);
-    }
-    sec.appendChild(row);
-    container.appendChild(sec);
+    container.appendChild(
+      renderDomShelf({
+        shelfKey: 'your-playlists',
+        titleText: 'Your Playlists',
+        items: snap.playlists,
+        layoutMode: snap.config.shelfLayout,
+        containerWidth,
+        headerExtras: [seeAllBtn],
+        renderCard: (pl) => {
+          const card = el('button', 'npd-card');
+          card.type = 'button';
+          const thumbUrl = pl.thumbnails?.[0] ?? pickThumb(pl.artwork);
+          card.appendChild(makeImgBox(thumbUrl, 'npd-card-img', 'listMusic', 28));
+          card.appendChild(el('div', 'npd-title-sm', pl.name));
+          card.appendChild(
+            el(
+              'div',
+              'npd-sub-sm',
+              `${pl.itemCount} track${pl.itemCount === 1 ? '' : 's'}`,
+            ),
+          );
+          card.addEventListener(
+            'click',
+            () => void api.Navigation.navigate(`/playlists/${pl.id}`),
+          );
+          return card;
+        },
+      }),
+    );
   }
 
   // 11. Your Top Artists
@@ -3310,6 +3513,40 @@ const syncHomeDashboardDom = () => {
     return;
   }
 
+  if (homeResizeObserver && homeObservedRoot !== root) {
+    homeResizeObserver.disconnect();
+    homeResizeObserver = null;
+    homeObservedRoot = null;
+  }
+  if (!homeResizeObserver && typeof ResizeObserver !== 'undefined') {
+    homeObservedRoot = root;
+    homeResizeObserver = new ResizeObserver((entries) => {
+      const nextWidth = entries[0]?.contentRect.width ?? root?.clientWidth ?? 0;
+      if (nextWidth <= 0) {
+        return;
+      }
+      const prevWidth = homeContainerWidth;
+      homeContainerWidth = nextWidth;
+      if (
+        runtime.config.shelfLayout === 'grid' &&
+        (computeGridCols(prevWidth, 150) !== computeGridCols(nextWidth, 150) ||
+          computeGridCols(prevWidth, 164) !== computeGridCols(nextWidth, 164))
+      ) {
+        scheduleDomSync();
+      } else if (runtime.config.shelfLayout === 'carousel') {
+        for (const fn of activeCarouselSyncs) {
+          fn();
+        }
+      }
+    });
+    homeResizeObserver.observe(root);
+  }
+
+  if (homeContainerWidth <= 0) {
+    homeContainerWidth =
+      root.clientWidth || Math.max(0, viewport.clientWidth - 48);
+  }
+
   // Save horizontal scroll offsets before refreshing DOM
   const scrollPositions = new Map<string, number>();
   for (const row of root.querySelectorAll<HTMLElement>('[data-npd-row]')) {
@@ -3320,7 +3557,12 @@ const syncHomeDashboardDom = () => {
   }
 
   const snap = getSnapshot();
-  const content = buildDashboardDom(runtime.api, snap, true);
+  const content = buildDashboardDom(
+    runtime.api,
+    snap,
+    true,
+    homeContainerWidth,
+  );
   root.replaceChildren(content);
 
   for (const row of root.querySelectorAll<HTMLElement>('[data-npd-row]')) {
@@ -3330,6 +3572,19 @@ const syncHomeDashboardDom = () => {
       if (typeof saved === 'number' && saved > 0) {
         row.scrollLeft = saved;
       }
+    }
+  }
+
+  if (activeCarouselSyncs.length > 0 && typeof requestAnimationFrame === 'function') {
+    const syncs = [...activeCarouselSyncs];
+    requestAnimationFrame(() => {
+      for (const fn of syncs) {
+        fn();
+      }
+    });
+  } else {
+    for (const fn of activeCarouselSyncs) {
+      fn();
     }
   }
 };
@@ -3383,6 +3638,13 @@ const unmountDom = () => {
     mountObserver.disconnect();
     mountObserver = null;
   }
+  if (homeResizeObserver) {
+    homeResizeObserver.disconnect();
+    homeResizeObserver = null;
+  }
+  homeObservedRoot = null;
+  homeContainerWidth = 0;
+  activeCarouselSyncs = [];
   if (mountRafId !== null && typeof cancelAnimationFrame === 'function') {
     cancelAnimationFrame(mountRafId);
     mountRafId = null;
@@ -3414,9 +3676,142 @@ const useRuntimeSnapshot = (): DashboardSnapshot => {
   return getSnapshot();
 };
 
+type ShelfSectionProps<T> = {
+  shelfKey: string;
+  titleText: string;
+  avatarUrl?: string;
+  items: T[];
+  wide?: boolean;
+  layoutMode: ShelfLayoutMode;
+  containerWidth: number;
+  headerExtras?: React.ReactNode;
+  renderCard: (item: T) => React.ReactNode;
+};
+
+function ShelfSection<T>({
+  shelfKey,
+  titleText,
+  avatarUrl,
+  items,
+  wide = false,
+  layoutMode,
+  containerWidth,
+  headerExtras,
+  renderCard,
+}: ShelfSectionProps<T>) {
+  const rowRef = useRef<HTMLDivElement | null>(null);
+  const [canLeft, setCanLeft] = useState(false);
+  const [canRight, setCanRight] = useState(false);
+
+  const updateArrows = useCallback(() => {
+    const row = rowRef.current;
+    if (!row) {
+      return;
+    }
+    setCanLeft(row.scrollLeft > 2);
+    setCanRight(row.scrollLeft + row.clientWidth < row.scrollWidth - 2);
+  }, []);
+
+  useEffect(() => {
+    if (layoutMode !== 'carousel') {
+      return;
+    }
+    updateArrows();
+    const row = rowRef.current;
+    if (!row || typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const ro = new ResizeObserver(updateArrows);
+    ro.observe(row);
+    return () => ro.disconnect();
+  }, [layoutMode, items.length, containerWidth, updateArrows]);
+
+  const scrollStep = useCallback((dir: -1 | 1) => {
+    const row = rowRef.current;
+    if (!row) {
+      return;
+    }
+    const step = Math.max(240, Math.floor(row.clientWidth * 0.8));
+    row.scrollBy({ left: dir * step, behavior: 'smooth' });
+  }, []);
+
+  const minCardWidth = wide ? 164 : 150;
+  const rowLimit = computeGridCols(containerWidth, minCardWidth);
+  const isExpanded = expandedShelves.has(shelfKey);
+  const canExpand = layoutMode === 'grid' && items.length > rowLimit;
+  const visibleItems =
+    canExpand && !isExpanded ? items.slice(0, rowLimit) : items;
+
+  return (
+    <section className="npd-section">
+      <div className="npd-section-head">
+        <div className="npd-section-title-wrap">
+          {avatarUrl && (
+            <img src={avatarUrl} alt="" className="npd-avatar-sm" />
+          )}
+          <h3 className="npd-section-title">{titleText}</h3>
+        </div>
+        {(headerExtras || canExpand || layoutMode === 'carousel') && (
+          <div className="npd-actions-row">
+            {headerExtras}
+            {canExpand && (
+              <button
+                type="button"
+                className="npd-link-btn"
+                onClick={() => toggleShelfExpanded(shelfKey)}
+              >
+                {isExpanded ? 'Show less' : `Show all (${items.length})`}
+              </button>
+            )}
+            {layoutMode === 'carousel' && (
+              <div className="npd-arrow-group">
+                <button
+                  type="button"
+                  className="npd-arrow-btn"
+                  title="Previous"
+                  disabled={!canLeft}
+                  aria-label={`Scroll ${titleText} left`}
+                  onClick={() => scrollStep(-1)}
+                >
+                  <SvgIcon name="chevronLeft" size={15} />
+                </button>
+                <button
+                  type="button"
+                  className="npd-arrow-btn"
+                  title="Next"
+                  disabled={!canRight}
+                  aria-label={`Scroll ${titleText} right`}
+                  onClick={() => scrollStep(1)}
+                >
+                  <SvgIcon name="chevronRight" size={15} />
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+      {layoutMode === 'carousel' ? (
+        <div ref={rowRef} className="npd-row" onScroll={updateArrows}>
+          {items.map(renderCard)}
+        </div>
+      ) : (
+        <div
+          className={
+            wide ? 'npd-card-grid npd-card-grid-wide' : 'npd-card-grid'
+          }
+        >
+          {visibleItems.map(renderCard)}
+        </div>
+      )}
+    </section>
+  );
+}
+
 const ForYouView: CustomViewComponent = ({ api }) => {
   const snap = useRuntimeSnapshot();
   const [seedInput, setSeedInput] = useState('');
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [containerWidth, setContainerWidth] = useState(0);
 
   useEffect(() => {
     ensureStyles();
@@ -3424,6 +3819,37 @@ const ForYouView: CustomViewComponent = ({ api }) => {
       void refreshFeed(api, false);
     }
   }, [api]);
+
+  useEffect(() => {
+    const node = containerRef.current;
+    if (!node) {
+      return;
+    }
+    const updateWidth = (next: number) => {
+      if (next <= 0) {
+        return;
+      }
+      setContainerWidth((prev) => {
+        if (
+          prev === 0 ||
+          computeGridCols(prev, 150) !== computeGridCols(next, 150) ||
+          computeGridCols(prev, 164) !== computeGridCols(next, 164)
+        ) {
+          return next;
+        }
+        return prev;
+      });
+    };
+    updateWidth(node.clientWidth);
+    if (typeof ResizeObserver === 'undefined') {
+      return;
+    }
+    const ro = new ResizeObserver((entries) => {
+      updateWidth(entries[0]?.contentRect.width ?? node.clientWidth);
+    });
+    ro.observe(node);
+    return () => ro.disconnect();
+  }, []);
 
   const handleSeedSubmit = useCallback(
     (e: React.FormEvent) => {
@@ -3441,7 +3867,7 @@ const ForYouView: CustomViewComponent = ({ api }) => {
   return (
     <div className="npd-view-page">
       <h1 className="npd-view-header">For You</h1>
-      <div className="npd-container">
+      <div ref={containerRef} className="npd-container">
         {/* Greeting + Persona Banner */}
         <div className="npd-banner">
           <div className="npd-banner-top">
@@ -3661,20 +4087,15 @@ const ForYouView: CustomViewComponent = ({ api }) => {
 
         {/* Because You Listen to <Artist> */}
         {snap.feed?.artistShelves.map((shelf) => (
-          <section key={shelf.seedArtist} className="npd-section">
-            <div className="npd-section-head">
-              <div className="npd-section-title-wrap">
-                {shelf.seedImageUrl && (
-                  <img
-                    src={shelf.seedImageUrl}
-                    alt=""
-                    className="npd-avatar-sm"
-                  />
-                )}
-                <h3 className="npd-section-title">
-                  Because You Listen to {shelf.seedArtist}
-                </h3>
-              </div>
+          <ShelfSection
+            key={shelf.seedArtist}
+            shelfKey={`shelf:${shelf.seedArtist}`}
+            titleText={`Because You Listen to ${shelf.seedArtist}`}
+            avatarUrl={shelf.seedImageUrl}
+            items={shelf.tracks}
+            layoutMode={snap.config.shelfLayout}
+            containerWidth={containerWidth}
+            headerExtras={
               <button
                 type="button"
                 className="npd-pill"
@@ -3689,208 +4110,212 @@ const ForYouView: CustomViewComponent = ({ api }) => {
                 <SvgIcon name="play" size={11} filled />
                 Play Radio
               </button>
-            </div>
-            <div className="npd-row">
-              {shelf.tracks.map((track) => {
-                const coverUrl =
-                  pickThumb(track.artwork) ?? pickThumb(track.album?.artwork);
-                const artistLabel =
-                  track.artists?.map((a) => a.name).join(', ') || '';
-                return (
-                  <button
-                    key={`${shelf.seedArtist}-${track.source.id}`}
-                    type="button"
-                    className="npd-card"
-                    onClick={() => void playTrackNow(api, track)}
-                  >
-                    <div className="npd-card-img">
-                      {coverUrl ? (
-                        <img src={coverUrl} alt="" loading="lazy" />
-                      ) : (
-                        <div style={{ opacity: 0.42 }}>
-                          <SvgIcon name="music" size={26} />
-                        </div>
-                      )}
-                      <div className="npd-play-badge">
-                        <SvgIcon name="play" size={12} filled />
+            }
+            renderCard={(track) => {
+              const coverUrl =
+                pickThumb(track.artwork) ?? pickThumb(track.album?.artwork);
+              const artistLabel =
+                track.artists?.map((a) => a.name).join(', ') || '';
+              return (
+                <button
+                  key={`${shelf.seedArtist}-${track.source.id}`}
+                  type="button"
+                  className="npd-card"
+                  onClick={() => void playTrackNow(api, track)}
+                >
+                  <div className="npd-card-img">
+                    {coverUrl ? (
+                      <img src={coverUrl} alt="" loading="lazy" />
+                    ) : (
+                      <div style={{ opacity: 0.42 }}>
+                        <SvgIcon name="music" size={26} />
                       </div>
+                    )}
+                    <div className="npd-play-badge">
+                      <SvgIcon name="play" size={12} filled />
                     </div>
-                    <div className="npd-title-sm">{track.title}</div>
-                    <div className="npd-sub-sm">{artistLabel}</div>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
+                  </div>
+                  <div className="npd-title-sm">{track.title}</div>
+                  <div className="npd-sub-sm">{artistLabel}</div>
+                </button>
+              );
+            }}
+          />
         ))}
 
         {/* Similar Artists */}
         {snap.feed && snap.feed.similarArtists.length > 0 && (
-          <section className="npd-section">
-            <h3 className="npd-section-title">Similar Artists</h3>
-            <div className="npd-row">
-              {snap.feed.similarArtists.map((artist) => {
-                const isPlaying = snap.playingArtistId === artist.id;
-                return (
-                  <div key={artist.id} className="npd-card npd-card-static">
-                    <div
-                      style={{
-                        position: 'relative',
-                        width: '100%',
-                        aspectRatio: '1 / 1',
-                      }}
-                    >
-                      <button
-                        type="button"
-                        className="npd-card-img npd-card-img-round"
-                        style={{ border: 'none', padding: 0, cursor: 'pointer' }}
-                        aria-label={`Search ${artist.name}`}
-                        onClick={() =>
-                          void api.Navigation.navigate(
-                            `/search?q=${encodeURIComponent(artist.name)}`,
-                          )
-                        }
-                      >
-                        {artist.imageUrl ? (
-                          <img
-                            src={artist.imageUrl}
-                            alt={artist.name}
-                            loading="lazy"
-                          />
-                        ) : (
-                          <div style={{ opacity: 0.42 }}>
-                            <SvgIcon name="user" size={28} />
-                          </div>
-                        )}
-                      </button>
-                      <button
-                        type="button"
-                        disabled={isPlaying}
-                        className="npd-artist-play-btn"
-                        aria-label={`Play ${artist.name}`}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void playSimilarArtistMix(api, artist);
-                        }}
-                      >
-                        <SvgIcon
-                          name={isPlaying ? 'loader' : 'play'}
-                          size={13}
-                          filled={!isPlaying}
-                          className={isPlaying ? 'npd-spin' : undefined}
-                        />
-                      </button>
-                    </div>
+          <ShelfSection
+            shelfKey="similar-artists"
+            titleText="Similar Artists"
+            items={snap.feed.similarArtists}
+            layoutMode={snap.config.shelfLayout}
+            containerWidth={containerWidth}
+            renderCard={(artist) => {
+              const isPlaying = snap.playingArtistId === artist.id;
+              return (
+                <div key={artist.id} className="npd-card npd-card-static">
+                  <div
+                    style={{
+                      position: 'relative',
+                      width: '100%',
+                      aspectRatio: '1 / 1',
+                    }}
+                  >
                     <button
                       type="button"
-                      style={{
-                        background: 'transparent',
-                        border: 'none',
-                        padding: 0,
-                        textAlign: 'left',
-                        color: 'inherit',
-                        cursor: 'pointer',
-                      }}
+                      className="npd-card-img npd-card-img-round"
+                      style={{ border: 'none', padding: 0, cursor: 'pointer' }}
+                      aria-label={`Search ${artist.name}`}
                       onClick={() =>
                         void api.Navigation.navigate(
                           `/search?q=${encodeURIComponent(artist.name)}`,
                         )
                       }
                     >
-                      <div className="npd-title-sm">{artist.name}</div>
-                      <div className="npd-sub-sm">{artist.reason}</div>
+                      {artist.imageUrl ? (
+                        <img
+                          src={artist.imageUrl}
+                          alt={artist.name}
+                          loading="lazy"
+                        />
+                      ) : (
+                        <div style={{ opacity: 0.42 }}>
+                          <SvgIcon name="user" size={28} />
+                        </div>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isPlaying}
+                      className="npd-artist-play-btn"
+                      aria-label={`Play ${artist.name}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        void playSimilarArtistMix(api, artist);
+                      }}
+                    >
+                      <SvgIcon
+                        name={isPlaying ? 'loader' : 'play'}
+                        size={13}
+                        filled={!isPlaying}
+                        className={isPlaying ? 'npd-spin' : undefined}
+                      />
                     </button>
                   </div>
-                );
-              })}
-            </div>
-          </section>
+                  <button
+                    type="button"
+                    style={{
+                      background: 'transparent',
+                      border: 'none',
+                      padding: 0,
+                      textAlign: 'left',
+                      color: 'inherit',
+                      cursor: 'pointer',
+                    }}
+                    onClick={() =>
+                      void api.Navigation.navigate(
+                        `/search?q=${encodeURIComponent(artist.name)}`,
+                      )
+                    }
+                  >
+                    <div className="npd-title-sm">{artist.name}</div>
+                    <div className="npd-sub-sm">{artist.reason}</div>
+                  </button>
+                </div>
+              );
+            }}
+          />
         )}
 
         {/* Albums & Releases */}
         {snap.feed && snap.feed.albums.length > 0 && (
-          <section className="npd-section">
-            <h3 className="npd-section-title">Albums &amp; Releases</h3>
-            <div className="npd-row">
-              {snap.feed.albums.map((album) => {
-                const year = album.releaseDate?.slice(0, 4);
-                return (
-                  <button
-                    key={`${album.id}-${album.title}`}
-                    type="button"
-                    className="npd-card"
-                    onClick={() => void playRecommendedAlbum(api, album)}
-                  >
-                    <div className="npd-card-img">
-                      {album.coverUrl ? (
-                        <img src={album.coverUrl} alt="" loading="lazy" />
-                      ) : (
-                        <div style={{ opacity: 0.42 }}>
-                          <SvgIcon name="disc" size={28} />
-                        </div>
-                      )}
-                      {year && <span className="npd-year-badge">{year}</span>}
-                    </div>
-                    <div className="npd-title-sm">{album.title}</div>
-                    <div className="npd-sub-sm">{album.artistName}</div>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
+          <ShelfSection
+            shelfKey="albums"
+            titleText="Albums & Releases"
+            items={snap.feed.albums}
+            layoutMode={snap.config.shelfLayout}
+            containerWidth={containerWidth}
+            renderCard={(album) => {
+              const year = album.releaseDate?.slice(0, 4);
+              return (
+                <button
+                  key={`${album.id}-${album.title}`}
+                  type="button"
+                  className="npd-card"
+                  onClick={() => void playRecommendedAlbum(api, album)}
+                >
+                  <div className="npd-card-img">
+                    {album.coverUrl ? (
+                      <img src={album.coverUrl} alt="" loading="lazy" />
+                    ) : (
+                      <div style={{ opacity: 0.42 }}>
+                        <SvgIcon name="disc" size={28} />
+                      </div>
+                    )}
+                    {year && <span className="npd-year-badge">{year}</span>}
+                  </div>
+                  <div className="npd-title-sm">{album.title}</div>
+                  <div className="npd-sub-sm">{album.artistName}</div>
+                </button>
+              );
+            }}
+          />
         )}
 
         {/* Mixes for You */}
         {snap.feed && snap.feed.mixes.length > 0 && (
-          <section className="npd-section">
-            <h3 className="npd-section-title">Mixes for You</h3>
-            <div className="npd-row">
-              {snap.feed.mixes.map((mix) => (
-                <div
-                  key={mix.id}
-                  className="npd-card npd-card-static"
-                  style={{ width: '160px' }}
-                >
-                  <div className="npd-card-img">
-                    {mix.pictureUrl ? (
-                      <img src={mix.pictureUrl} alt="" loading="lazy" />
-                    ) : (
-                      <div style={{ opacity: 0.42 }}>
-                        <SvgIcon name="listMusic" size={28} />
-                      </div>
-                    )}
-                  </div>
-                  <div className="npd-title-sm">{mix.title}</div>
-                  <div className="npd-sub-sm">
-                    {mix.trackCount} tracks • {mix.seedArtist}
-                  </div>
-                  <div className="npd-mix-actions">
-                    <button
-                      type="button"
-                      className="npd-mix-play"
-                      onClick={() =>
-                        void playOrSaveRecommendedMix(api, mix, 'play')
-                      }
-                    >
-                      <SvgIcon name="play" size={11} filled />
-                      Play
-                    </button>
-                    <button
-                      type="button"
-                      className="npd-mix-save"
-                      title="Save to Playlists"
-                      aria-label={`Save ${mix.title}`}
-                      onClick={() =>
-                        void playOrSaveRecommendedMix(api, mix, 'save')
-                      }
-                    >
-                      <SvgIcon name="bookmark" size={12} />
-                    </button>
-                  </div>
+          <ShelfSection
+            shelfKey="mixes"
+            titleText="Mixes for You"
+            items={snap.feed.mixes}
+            wide
+            layoutMode={snap.config.shelfLayout}
+            containerWidth={containerWidth}
+            renderCard={(mix) => (
+              <div
+                key={mix.id}
+                className="npd-card npd-card-wide npd-card-static"
+              >
+                <div className="npd-card-img">
+                  {mix.pictureUrl ? (
+                    <img src={mix.pictureUrl} alt="" loading="lazy" />
+                  ) : (
+                    <div style={{ opacity: 0.42 }}>
+                      <SvgIcon name="listMusic" size={28} />
+                    </div>
+                  )}
                 </div>
-              ))}
-            </div>
-          </section>
+                <div className="npd-title-sm">{mix.title}</div>
+                <div className="npd-sub-sm">
+                  {mix.trackCount} tracks • {mix.seedArtist}
+                </div>
+                <div className="npd-mix-actions">
+                  <button
+                    type="button"
+                    className="npd-mix-play"
+                    onClick={() =>
+                      void playOrSaveRecommendedMix(api, mix, 'play')
+                    }
+                  >
+                    <SvgIcon name="play" size={11} filled />
+                    Play
+                  </button>
+                  <button
+                    type="button"
+                    className="npd-mix-save"
+                    title="Save to Playlists"
+                    aria-label={`Save ${mix.title}`}
+                    onClick={() =>
+                      void playOrSaveRecommendedMix(api, mix, 'save')
+                    }
+                  >
+                    <SvgIcon name="bookmark" size={12} />
+                  </button>
+                </div>
+              </div>
+            )}
+          />
         )}
 
         {/* Jump Back In */}
@@ -3952,9 +4377,13 @@ const ForYouView: CustomViewComponent = ({ api }) => {
 
         {/* Your Playlists */}
         {snap.playlists.length > 0 && (
-          <section className="npd-section">
-            <div className="npd-section-head">
-              <h3 className="npd-section-title">Your Playlists</h3>
+          <ShelfSection
+            shelfKey="your-playlists"
+            titleText="Your Playlists"
+            items={snap.playlists}
+            layoutMode={snap.config.shelfLayout}
+            containerWidth={containerWidth}
+            headerExtras={
               <button
                 type="button"
                 className="npd-link-btn"
@@ -3963,37 +4392,35 @@ const ForYouView: CustomViewComponent = ({ api }) => {
                 See all
                 <SvgIcon name="arrowRight" size={13} />
               </button>
-            </div>
-            <div className="npd-row">
-              {snap.playlists.map((pl) => {
-                const thumb = pl.thumbnails?.[0] ?? pickThumb(pl.artwork);
-                return (
-                  <button
-                    key={pl.id}
-                    type="button"
-                    className="npd-card"
-                    onClick={() =>
-                      void api.Navigation.navigate(`/playlists/${pl.id}`)
-                    }
-                  >
-                    <div className="npd-card-img">
-                      {thumb ? (
-                        <img src={thumb} alt="" loading="lazy" />
-                      ) : (
-                        <div style={{ opacity: 0.42 }}>
-                          <SvgIcon name="listMusic" size={28} />
-                        </div>
-                      )}
-                    </div>
-                    <div className="npd-title-sm">{pl.name}</div>
-                    <div className="npd-sub-sm">
-                      {pl.itemCount} track{pl.itemCount === 1 ? '' : 's'}
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </section>
+            }
+            renderCard={(pl) => {
+              const thumb = pl.thumbnails?.[0] ?? pickThumb(pl.artwork);
+              return (
+                <button
+                  key={pl.id}
+                  type="button"
+                  className="npd-card"
+                  onClick={() =>
+                    void api.Navigation.navigate(`/playlists/${pl.id}`)
+                  }
+                >
+                  <div className="npd-card-img">
+                    {thumb ? (
+                      <img src={thumb} alt="" loading="lazy" />
+                    ) : (
+                      <div style={{ opacity: 0.42 }}>
+                        <SvgIcon name="listMusic" size={28} />
+                      </div>
+                    )}
+                  </div>
+                  <div className="npd-title-sm">{pl.name}</div>
+                  <div className="npd-sub-sm">
+                    {pl.itemCount} track{pl.itemCount === 1 ? '' : 's'}
+                  </div>
+                </button>
+              );
+            }}
+          />
         )}
 
         {/* Your Top Artists */}
@@ -4353,6 +4780,26 @@ const registerSettings = async (api: NuclearPluginAPI) => {
       widget: { type: 'select' },
     },
     {
+      id: SETTING_IDS.SHELF_LAYOUT,
+      title: 'Shelf Layout',
+      description:
+        'Choose between a responsive grid with Show all (no horizontal scroll) or a single-row carousel with left/right arrows',
+      category: 'plugins',
+      kind: 'enum',
+      default: DEFAULT_CONFIG.shelfLayout,
+      options: [
+        {
+          value: 'grid',
+          label: 'Responsive Grid + Show all (no horizontal scroll)',
+        },
+        {
+          value: 'carousel',
+          label: 'Single-row Carousel with Left/Right arrows',
+        },
+      ],
+      widget: { type: 'select' },
+    },
+    {
       id: SETTING_IDS.CUSTOM_SEED_ARTISTS,
       title: 'Custom Seed Artists',
       description:
@@ -4421,6 +4868,7 @@ const registerSettings = async (api: NuclearPluginAPI) => {
 const loadPersistedState = async (api: NuclearPluginAPI) => {
   const [
     homeDisplayMode,
+    shelfLayout,
     customSeedArtists,
     endlessRadioEnabled,
     showQuickActions,
@@ -4428,6 +4876,7 @@ const loadPersistedState = async (api: NuclearPluginAPI) => {
     feedCacheJson,
   ] = await Promise.all([
     api.Settings.get<HomeDisplayMode>(SETTING_IDS.HOME_DISPLAY_MODE),
+    api.Settings.get<ShelfLayoutMode>(SETTING_IDS.SHELF_LAYOUT),
     api.Settings.get<string>(SETTING_IDS.CUSTOM_SEED_ARTISTS),
     api.Settings.get<boolean>(SETTING_IDS.ENDLESS_RADIO),
     api.Settings.get<boolean>(SETTING_IDS.SHOW_QUICK_ACTIONS),
@@ -4442,6 +4891,10 @@ const loadPersistedState = async (api: NuclearPluginAPI) => {
       homeDisplayMode === 'sidebar-only'
         ? homeDisplayMode
         : DEFAULT_CONFIG.homeDisplayMode,
+    shelfLayout:
+      shelfLayout === 'grid' || shelfLayout === 'carousel'
+        ? shelfLayout
+        : DEFAULT_CONFIG.shelfLayout,
     customSeedArtists:
       typeof customSeedArtists === 'string'
         ? customSeedArtists
@@ -4513,6 +4966,7 @@ const teardown = (api?: NuclearPluginAPI) => {
   }
 
   unmountDom();
+  expandedShelves.clear();
   runtime.api = null;
   lastTickTrack = null;
   lastTickAtMs = 0;
@@ -4549,6 +5003,18 @@ const personalizedDashboardPlugin: NuclearPlugin = {
             val === 'replace' || val === 'above' || val === 'sidebar-only'
               ? val
               : DEFAULT_CONFIG.homeDisplayMode;
+          notifyUi();
+        },
+      ),
+    );
+    unsubscribers.push(
+      api.Settings.subscribe<ShelfLayoutMode>(
+        SETTING_IDS.SHELF_LAYOUT,
+        (val) => {
+          runtime.config.shelfLayout =
+            val === 'grid' || val === 'carousel'
+              ? val
+              : DEFAULT_CONFIG.shelfLayout;
           notifyUi();
         },
       ),
