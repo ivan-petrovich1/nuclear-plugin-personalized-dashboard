@@ -921,6 +921,7 @@ let lastTickTrack: Track | null = null;
 let lastTickAtMs = 0;
 let lastEndlessSeedKey = '';
 let radioFetching = false;
+let viewRegistered = false;
 
 const notifyUi = () => {
   for (const listener of runtimeListeners) {
@@ -2072,6 +2073,7 @@ const ensureStyles = () => {
       overflow-y: auto;
       padding: 24px;
       box-sizing: border-box;
+      background: var(--background, transparent);
     }
     .npd-view-header {
       margin: 0 0 20px 0;
@@ -3865,7 +3867,7 @@ const ForYouView: CustomViewComponent = ({ api }) => {
   );
 
   return (
-    <div className="npd-view-page">
+    <div className="surface-background npd-view-page">
       <h1 className="npd-view-header">For You</h1>
       <div ref={containerRef} className="npd-container">
         {/* Greeting + Persona Banner */}
@@ -4519,7 +4521,11 @@ const ActionsWidgetInner: React.FC<{ api: NuclearPluginAPI }> = ({ api }) => {
         <button
           type="button"
           onClick={() =>
-            void api.Navigation.navigate(`/plugin/${PLUGIN_ID}/${VIEW_ID}`)
+            void api.Navigation.navigate(
+              snap.config.homeDisplayMode === 'sidebar-only'
+                ? `/plugin/${PLUGIN_ID}/${VIEW_ID}`
+                : '/dashboard',
+            )
           }
           style={{
             padding: '8px 12px',
@@ -4532,7 +4538,9 @@ const ActionsWidgetInner: React.FC<{ api: NuclearPluginAPI }> = ({ api }) => {
             color: 'inherit',
           }}
         >
-          Open For You View
+          {snap.config.homeDisplayMode === 'sidebar-only'
+            ? 'Open For You View'
+            : 'Open Dashboard'}
         </button>
 
         <button
@@ -4766,15 +4774,15 @@ const registerSettings = async (api: NuclearPluginAPI) => {
       options: [
         {
           value: 'replace',
-          label: 'Replace Home Dashboard (full Personalized Dashboard on Home)',
+          label: 'Replace Home Dashboard (recommended — no duplicate sidebar tab)',
         },
         {
           value: 'above',
-          label: 'Show above built-in Dashboard widgets',
+          label: 'Show above built-in Dashboard widgets (no duplicate sidebar tab)',
         },
         {
           value: 'sidebar-only',
-          label: 'Native Dashboard widgets + For You sidebar tab only',
+          label: 'Separate "For You" sidebar tab (keep built-in Home Dashboard)',
         },
       ],
       widget: { type: 'select' },
@@ -4927,6 +4935,26 @@ const loadPersistedState = async (api: NuclearPluginAPI) => {
   }
 };
 
+const syncSidebarView = (api: NuclearPluginAPI) => {
+  const shouldRegister = runtime.config.homeDisplayMode === 'sidebar-only';
+  if (shouldRegister && !viewRegistered) {
+    api.Views.register({
+      id: VIEW_ID,
+      title: 'For You',
+      icon: 'Sparkles',
+      routes: [{ path: '/', component: ForYouView }],
+    });
+    viewRegistered = true;
+  } else if (!shouldRegister && viewRegistered) {
+    try {
+      api.Views.unregister(VIEW_ID);
+    } catch {
+      // Ignore if not registered
+    }
+    viewRegistered = false;
+  }
+};
+
 const teardown = (api?: NuclearPluginAPI) => {
   if (statsTickTimer) {
     clearInterval(statsTickTimer);
@@ -4964,6 +4992,7 @@ const teardown = (api?: NuclearPluginAPI) => {
       // Ignore if not registered
     }
   }
+  viewRegistered = false;
 
   unmountDom();
   expandedShelves.clear();
@@ -4984,13 +5013,8 @@ const personalizedDashboardPlugin: NuclearPlugin = {
 
     await loadPersistedState(api);
 
-    // Register sidebar "For You" view & native providers
-    api.Views.register({
-      id: VIEW_ID,
-      title: 'For You',
-      icon: 'Sparkles',
-      routes: [{ path: '/', component: ForYouView }],
-    });
+    // Register sidebar "For You" view (only in sidebar-only mode) & native providers
+    syncSidebarView(api);
     api.Providers.register(createDashboardProvider(api));
     api.Providers.register(createPlaylistProvider(api));
 
@@ -5003,6 +5027,7 @@ const personalizedDashboardPlugin: NuclearPlugin = {
             val === 'replace' || val === 'above' || val === 'sidebar-only'
               ? val
               : DEFAULT_CONFIG.homeDisplayMode;
+          syncSidebarView(api);
           notifyUi();
         },
       ),

@@ -4,7 +4,7 @@ A taste-driven personalized home dashboard and **For You** discovery experience 
 
 ## Features
 
-- **Home Dashboard + Dedicated "For You" Sidebar View:** Renders your personalized feed directly on Nuclear's Home **Dashboard** (replacing generic charts or sitting right above them, configurable in Settings) and also adds a dedicated **For You** sidebar tab.
+- **Home Dashboard Integration (or Optional "For You" Tab):** Renders your personalized feed directly inside Nuclear's Home **Dashboard** by default (no duplicate sidebar tab), with an option in Settings to sit above built-in charts or use a separate **For You** sidebar tab instead.
 - **Native Dashboard & Playlist Providers:** Registers a `DashboardProvider` (`topTracks`, `topArtists`, `topAlbums`, `newReleases`, `editorialPlaylists`) and `PlaylistProvider` so your personalized tracks, artists, albums, and mixes integrate with Nuclear's native Dashboard widgets too.
 - **Listening Persona & Streak Banner:** Time-of-day greeting, listening persona (*Fresh Ears*, *Early Bird*, *Afternoon Cruiser*, *Night Owl*, *Midnight Dreamer*), total minutes listened, and daily streak counter.
 - **Recommended for You:** 16 tracks interleaved round-robin across your top seed artists while filtering out tracks you have already overplayed, with **Play Mix**, **Queue All**, and per-track **Add to Queue**.
@@ -32,9 +32,9 @@ The plugin builds a local taste profile inside Nuclear from:
 Configure under **Settings → Plugins → Personalized Dashboard**:
 
 - **Home Display Mode:**
-  - *Replace Home Dashboard* (default) — shows the full Personalized Dashboard on Home.
-  - *Show above built-in Dashboard widgets* — keeps other dashboard provider rows below your personalized feed.
-  - *Native Dashboard widgets + For You sidebar tab only* — leaves Home untouched and provides the **For You** sidebar tab plus native provider rows.
+  - *Replace Home Dashboard (recommended — no duplicate sidebar tab)* (default) — shows the full Personalized Dashboard on Home.
+  - *Show above built-in Dashboard widgets (no duplicate sidebar tab)* — keeps other dashboard provider rows below your personalized feed.
+  - *Separate "For You" sidebar tab (keep built-in Home Dashboard)* — leaves Home untouched and adds a dedicated **For You** sidebar tab instead.
 - **Shelf Layout:**
   - *Responsive Grid + Show all* (default) — fits shelves cleanly to the window width (no horizontal scrolling) and expands extra items vertically with **Show all / Show less**.
   - *Single-row Carousel with Left/Right arrows* — single-row shelf with `<` and `>` stepping buttons and hidden scrollbars.
